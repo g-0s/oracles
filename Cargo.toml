@@ -1,0 +1,17 @@
+[package]
+name = "g-0s-oracles"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Locked budget ratchet, NASA static linter, ELF verifier, and oracle contracts for g-0s"
+
+[lib]
+name = "g_0s_oracles"
+path = "src/lib.rs"
+
+[[bin]]
+name = "g-0s-oracles"
+path = "src/main.rs"
+
+[dependencies]
+g-0s-abi = { path = "../abi" }

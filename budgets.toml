@@ -1,0 +1,23 @@
+[loc_ceilings]
+kernel_core = 3000
+arch_hal = 600
+userspace_component = 1000
+
+[unsafe_ratchet]
+# Agents may LOWER these numbers; NEVER raise them autonomously.
+kernel_core_max_blocks = 25
+arch_aarch64_max_blocks = 20
+arch_x86_64_max_blocks = 28      # Includes hardware WDT + ACPI reset leaf
+userspace_driver_max_blocks = 12 # MMIO/DMA drivers only; pure services = 0
+
+[binary_size_bytes]
+kernel_elf_max = 98304           # 96 KiB
+init_elf_max = 49152             # 48 KiB
+driver_elf_max = 49152           # 48 KiB each
+total_v1_img_max = 2621440       # 2.5 MiB total (vs 160 MiB Linux sbm-core!)
+
+[performance_targets]
+aarch64_hvf_boot_to_ui_us_max = 50000 # <50 ms
+x86_kvm_boot_to_ui_us_max = 50000     # <50 ms
+ipc_roundtrip_cycles_max = 1200
+driver_restart_us_max = 5000          # <5 ms live recovery
