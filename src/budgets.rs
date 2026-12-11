@@ -17,11 +17,19 @@ pub struct Budgets {
     pub driver_elf_max: usize,
     pub ui_elf_max: usize,
     pub total_v1_img_max: usize,
+    pub svc_iommu_elf_max: usize,
+    pub drv_host_gpu_elf_max: usize,
+    pub drv_host_win10_elf_max: usize,
+    pub compat_linux_elf_max: usize,
 
     pub aarch64_hvf_boot_to_ui_us_max: u64,
     pub x86_kvm_boot_to_ui_us_max: u64,
     pub ipc_roundtrip_cycles_max: u64,
     pub driver_restart_us_max: u64,
+    pub iommu_map_us_max: u64,
+    pub restricted_enter_us_max: u64,
+    pub wait_many_us_max: u64,
+    pub vm_compartment_restart_ms_max: u64,
 }
 
 impl Budgets {
@@ -46,10 +54,18 @@ impl Budgets {
             driver_elf_max: 0,
             ui_elf_max: 524_288,
             total_v1_img_max: 0,
+            svc_iommu_elf_max: 131_072,
+            drv_host_gpu_elf_max: 262_144,
+            drv_host_win10_elf_max: 262_144,
+            compat_linux_elf_max: 524_288,
             aarch64_hvf_boot_to_ui_us_max: 0,
             x86_kvm_boot_to_ui_us_max: 0,
             ipc_roundtrip_cycles_max: 0,
             driver_restart_us_max: 0,
+            iommu_map_us_max: 20,
+            restricted_enter_us_max: 5,
+            wait_many_us_max: 5,
+            vm_compartment_restart_ms_max: 50,
         };
 
         for (idx, raw_line) in src.lines().enumerate() {
@@ -90,6 +106,16 @@ impl Budgets {
                 ("binary_size_bytes", "driver_elf_max") => b.driver_elf_max = val as usize,
                 ("binary_size_bytes", "ui_elf_max") => b.ui_elf_max = val as usize,
                 ("binary_size_bytes", "total_v1_img_max") => b.total_v1_img_max = val as usize,
+                ("binary_size_bytes", "svc_iommu_elf_max") => b.svc_iommu_elf_max = val as usize,
+                ("binary_size_bytes", "drv_host_gpu_elf_max") => {
+                    b.drv_host_gpu_elf_max = val as usize
+                }
+                ("binary_size_bytes", "drv_host_win10_elf_max") => {
+                    b.drv_host_win10_elf_max = val as usize
+                }
+                ("binary_size_bytes", "compat_linux_elf_max") => {
+                    b.compat_linux_elf_max = val as usize
+                }
                 ("performance_targets", "aarch64_hvf_boot_to_ui_us_max") => {
                     b.aarch64_hvf_boot_to_ui_us_max = val
                 }
@@ -100,6 +126,14 @@ impl Budgets {
                     b.ipc_roundtrip_cycles_max = val
                 }
                 ("performance_targets", "driver_restart_us_max") => b.driver_restart_us_max = val,
+                ("performance_targets", "iommu_map_us_max") => b.iommu_map_us_max = val,
+                ("performance_targets", "restricted_enter_us_max") => {
+                    b.restricted_enter_us_max = val
+                }
+                ("performance_targets", "wait_many_us_max") => b.wait_many_us_max = val,
+                ("performance_targets", "vm_compartment_restart_ms_max") => {
+                    b.vm_compartment_restart_ms_max = val
+                }
                 _ => {
                     return Err(format!(
                         "budgets.toml:{}: unknown key [{section}].{key}",
@@ -108,9 +142,76 @@ impl Budgets {
                 }
             }
         }
-        if b.kernel_core_loc == 0 || b.total_v1_img_max == 0 {
-            return Err("budgets.toml missing required entries".into());
+        if b.kernel_core_loc == 0
+            || b.total_v1_img_max == 0
+            || b.svc_iommu_elf_max == 0
+            || b.drv_host_gpu_elf_max == 0
+            || b.drv_host_win10_elf_max == 0
+            || b.compat_linux_elf_max == 0
+            || b.iommu_map_us_max == 0
+            || b.restricted_enter_us_max == 0
+            || b.wait_many_us_max == 0
+            || b.vm_compartment_restart_ms_max == 0
+        {
+            return Err("budgets.toml missing required entries or has zero ceiling".into());
         }
         Ok(b)
+    }
+
+    pub fn v2_elf_max(&self, component: &str) -> Option<usize> {
+        match component {
+            "svc-iommu" => Some(self.svc_iommu_elf_max),
+            "drv-host-gpu" => Some(self.drv_host_gpu_elf_max),
+            "drv-host-win10" => Some(self.drv_host_win10_elf_max),
+            "compat-linux" => Some(self.compat_linux_elf_max),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_locked_budgets_toml_v1_and_v2() {
+        let raw = include_str!("../budgets.toml");
+        let b = Budgets::parse(raw).expect("locked budgets.toml must parse");
+
+        // V1 gates preserved
+        assert_eq!(b.kernel_core_loc, 3000);
+        assert_eq!(b.arch_hal_loc, 600);
+        assert_eq!(b.userspace_component_loc, 1000);
+        assert_eq!(b.kernel_elf_max, 98_304);
+        assert_eq!(b.init_elf_max, 49_152);
+        assert_eq!(b.driver_elf_max, 49_152);
+        assert_eq!(b.ui_elf_max, 524_288);
+        assert_eq!(b.total_v1_img_max, 2_621_440);
+
+        // V2 component ELF ceilings
+        assert_eq!(b.svc_iommu_elf_max, 131_072);
+        assert_eq!(b.drv_host_gpu_elf_max, 262_144);
+        assert_eq!(b.drv_host_win10_elf_max, 262_144);
+        assert_eq!(b.compat_linux_elf_max, 524_288);
+        assert_eq!(b.v2_elf_max("svc-iommu"), Some(131_072));
+        assert_eq!(b.v2_elf_max("drv-host-gpu"), Some(262_144));
+        assert_eq!(b.v2_elf_max("drv-host-win10"), Some(262_144));
+        assert_eq!(b.v2_elf_max("compat-linux"), Some(524_288));
+        assert_eq!(b.v2_elf_max("unknown"), None);
+
+        // V2 latency ceilings
+        assert_eq!(b.iommu_map_us_max, 20);
+        assert_eq!(b.restricted_enter_us_max, 5);
+        assert_eq!(b.wait_many_us_max, 5);
+        assert_eq!(b.vm_compartment_restart_ms_max, 50);
+    }
+
+    #[test]
+    fn parse_rejects_unknown_keys_and_zero_v2_budgets() {
+        let bad_key = "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\nbogus = 1\n";
+        assert!(Budgets::parse(bad_key).is_err());
+
+        let zero_v2 = "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\nsvc_iommu_elf_max = 0\n";
+        assert!(Budgets::parse(zero_v2).is_err());
     }
 }

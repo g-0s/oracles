@@ -5,8 +5,11 @@ pub mod elf;
 pub mod lint;
 
 pub use budgets::Budgets;
-pub use elf::{inspect_elf, ElfReport};
-pub use lint::{audit_workspace, AuditReport, CrateMetrics};
+pub use elf::{inspect_elf, inspect_elf_bytes, validate_abi_meta, ElfReport};
+pub use lint::{
+    audit_workspace, check_zero_unsafe_crate, is_zero_unsafe_policy_crate, AuditReport,
+    CrateMetrics, ZERO_UNSAFE_POLICY_CRATES,
+};
 
 /// The 6 mandatory locked oracles defined in RFC-0001 Section 11.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
