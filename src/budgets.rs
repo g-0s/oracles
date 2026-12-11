@@ -15,6 +15,7 @@ pub struct Budgets {
     pub kernel_elf_max: usize,
     pub init_elf_max: usize,
     pub driver_elf_max: usize,
+    pub ui_elf_max: usize,
     pub total_v1_img_max: usize,
 
     pub aarch64_hvf_boot_to_ui_us_max: u64,
@@ -43,6 +44,7 @@ impl Budgets {
             kernel_elf_max: 0,
             init_elf_max: 0,
             driver_elf_max: 0,
+            ui_elf_max: 524_288,
             total_v1_img_max: 0,
             aarch64_hvf_boot_to_ui_us_max: 0,
             x86_kvm_boot_to_ui_us_max: 0,
@@ -86,6 +88,7 @@ impl Budgets {
                 ("binary_size_bytes", "kernel_elf_max") => b.kernel_elf_max = val as usize,
                 ("binary_size_bytes", "init_elf_max") => b.init_elf_max = val as usize,
                 ("binary_size_bytes", "driver_elf_max") => b.driver_elf_max = val as usize,
+                ("binary_size_bytes", "ui_elf_max") => b.ui_elf_max = val as usize,
                 ("binary_size_bytes", "total_v1_img_max") => b.total_v1_img_max = val as usize,
                 ("performance_targets", "aarch64_hvf_boot_to_ui_us_max") => {
                     b.aarch64_hvf_boot_to_ui_us_max = val

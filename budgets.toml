@@ -14,6 +14,7 @@ userspace_driver_max_blocks = 12 # MMIO/DMA drivers only; pure services = 0
 kernel_elf_max = 98304           # 96 KiB
 init_elf_max = 49152             # 48 KiB
 driver_elf_max = 49152           # 48 KiB each
+ui_elf_max = 524288              # 512 KiB (real sbm-gfx + 99 KiB Atkinson TTF fonts + ttf-parser)
 total_v1_img_max = 2621440       # 2.5 MiB total (vs 160 MiB Linux sbm-core!)
 
 [performance_targets]
