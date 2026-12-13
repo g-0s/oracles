@@ -287,8 +287,11 @@ fn check_file_locs(
     }
 }
 
-fn is_iommu_leaf(path: &Path) -> bool {
-    path.file_name().and_then(|s| s.to_str()) == Some("iommu.rs")
+fn is_v2_arch_leaf(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some("iommu.rs" | "vm.rs")
+    )
 }
 
 fn audit_arch_hal(
@@ -301,10 +304,18 @@ fn audit_arch_hal(
 ) {
     let (m, file_locs) = scan_files_detailed(component_name, files, true, true);
     let mut v1_loc = 0usize;
-    let mut iommu_loc = 0usize;
     for (path, loc) in &file_locs {
-        if is_iommu_leaf(path) {
-            iommu_loc += *loc;
+        if is_v2_arch_leaf(path) {
+            let leaf = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("leaf");
+            if *loc > budgets.v2_arch_iommu_leaf_loc {
+                report.violations.push(format!(
+                    "{label}/{leaf} LOC {} > {}",
+                    *loc, budgets.v2_arch_iommu_leaf_loc
+                ));
+            }
         } else {
             v1_loc += *loc;
         }
@@ -313,12 +324,6 @@ fn audit_arch_hal(
         report
             .violations
             .push(format!("{label} LOC {} > {}", v1_loc, budgets.arch_hal_loc));
-    }
-    if iommu_loc > budgets.v2_arch_iommu_leaf_loc {
-        report.violations.push(format!(
-            "{label}/iommu.rs LOC {} > {}",
-            iommu_loc, budgets.v2_arch_iommu_leaf_loc
-        ));
     }
     check_file_locs(label, &file_locs, budgets.max_file_loc, &mut report.violations);
     if let Some(ceiling) = max_unsafe {
@@ -828,6 +833,114 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("compat-android") && v.contains("max_file_loc")),
             "expected max_file_loc violation: {:?}",
+            fail_report.violations
+        );
+    }
+
+    #[test]
+    fn v2_arch_vm_leaves_are_audited_individually_and_share_unsafe_ceiling() {
+        fn synth_lines(n: usize, prefix: &str) -> String {
+            (0..n)
+                .map(|i| format!("pub const {prefix}_{i}: u32 = {i};"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        fn synth_unsafe(n: usize, prefix: &str) -> String {
+            (0..n)
+                .map(|i| {
+                    format!(
+                        "pub fn {prefix}_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        let dir = TempDirGuard::new("v2_vm_leaves");
+        // arch/aarch64: mod.rs (400 + 14 unsafe) + iommu.rs (450 + 4 unsafe) + vm.rs (450 + 2 unsafe)
+        // -> 400 V1 (<=600), 450 iommu.rs (<=600), 450 vm.rs (<=600), 20 combined unsafe (<=20) -> passes!
+        dir.write(
+            "kernel/src/arch/aarch64/mod.rs",
+            &format!("{}\n{}\n", synth_unsafe(14, "au"), synth_lines(350, "AMOD")),
+        );
+        dir.write(
+            "kernel/src/arch/aarch64/iommu.rs",
+            &format!("{}\n{}\n", synth_unsafe(4, "ai"), synth_lines(430, "AIOM")),
+        );
+        dir.write(
+            "kernel/src/arch/aarch64/vm.rs",
+            &format!("{}\n{}\n", synth_unsafe(2, "av"), synth_lines(430, "AVM")),
+        );
+
+        // arch/x86_64: mod.rs (350 + 18 unsafe) + wdt.rs (150 + 4 unsafe) + iommu.rs (450 + 4 unsafe) + vm.rs (450 + 2 unsafe)
+        // -> 500 V1 (<=600), 450 iommu.rs (<=600), 450 vm.rs (<=600), 28 combined unsafe (<=28) -> passes!
+        dir.write(
+            "kernel/src/arch/x86_64/mod.rs",
+            &format!("{}\n{}\n", synth_unsafe(18, "xu"), synth_lines(290, "XMOD")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/wdt.rs",
+            &format!("{}\n{}\n", synth_unsafe(4, "xw"), synth_lines(130, "XWDT")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/iommu.rs",
+            &format!("{}\n{}\n", synth_unsafe(4, "xi"), synth_lines(430, "XIOM")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/vm.rs",
+            &format!("{}\n{}\n", synth_unsafe(2, "xv"), synth_lines(430, "XVM")),
+        );
+
+        let budgets = Budgets::parse(include_str!("../budgets.toml")).expect("parse budgets");
+        let pass_report = audit_workspace(&dir.path, &budgets);
+        assert!(
+            pass_report.violations.is_empty(),
+            "expected valid V2 vm.rs leaves to pass: {:?}",
+            pass_report.violations
+        );
+
+        // Exceeding 600 LOC in aarch64/vm.rs and exceeding 20 combined unsafe across aarch64 must fail;
+        // exceeding 28 combined unsafe across x86_64 via vm.rs and 600 LOC in x86_64/vm.rs must fail.
+        dir.write(
+            "kernel/src/arch/aarch64/vm.rs",
+            &format!("{}\n{}\n", synth_unsafe(3, "av"), synth_lines(600, "BIG_AVM")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/vm.rs",
+            &format!("{}\n{}\n", synth_unsafe(3, "xv"), synth_lines(600, "BIG_XVM")),
+        );
+
+        let fail_report = audit_workspace(&dir.path, &budgets);
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/aarch64/vm.rs LOC")),
+            "expected arch/aarch64/vm.rs LOC violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/x86_64/vm.rs LOC")),
+            "expected arch/x86_64/vm.rs LOC violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/aarch64 unsafe 21 > 20")),
+            "expected combined arch/aarch64 unsafe violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/x86_64 unsafe 29 > 28")),
+            "expected combined arch/x86_64 unsafe violation: {:?}",
             fail_report.violations
         );
     }

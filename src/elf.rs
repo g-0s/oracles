@@ -234,8 +234,8 @@ mod tests {
     fn valid_v2_meta() -> ComponentMeta {
         ComponentMeta {
             magic: META_MAGIC,
-            abi_major: 0,
-            abi_minor: 2,
+            abi_major: ABI_MAJOR,
+            abi_minor: ABI_MINOR,
             arch: ARCH_AARCH64,
             abi_schema_hash: ABI_SCHEMA_HASH,
             required_caps: 0x3,
@@ -244,29 +244,33 @@ mod tests {
     }
 
     #[test]
-    fn elf_v0_2_metadata_passes_and_accepts_newer_minor() {
+    fn elf_v0_3_metadata_passes_and_accepts_newer_minor() {
+        assert_eq!(ABI_MINOR, 3);
         let elf = build_synthetic_elf(valid_v2_meta(), b"clean-payload");
         let rep = inspect_elf_bytes(&elf, "svc-iommu.elf", 131_072, true)
-            .expect("valid v0.2 metadata must pass");
+            .expect("valid v0.3 metadata must pass");
         assert_eq!(rep.meta.abi_major, 0);
-        assert_eq!(rep.meta.abi_minor, 2);
+        assert_eq!(rep.meta.abi_minor, ABI_MINOR);
         assert_eq!(rep.meta.abi_schema_hash, ABI_SCHEMA_HASH);
         assert!(!rep.has_core_fmt);
 
         let mut forward = valid_v2_meta();
-        forward.abi_minor = 3;
+        forward.abi_minor = ABI_MINOR + 1;
         let elf_fwd = build_synthetic_elf(forward, b"");
-        assert!(inspect_elf_bytes(&elf_fwd, "svc-iommu-v03.elf", 131_072, true).is_ok());
+        assert!(inspect_elf_bytes(&elf_fwd, "svc-iommu-v04.elf", 131_072, true).is_ok());
     }
 
     #[test]
     fn elf_rejects_stale_abi_minor_bad_major_and_bad_schema_hash() {
-        let mut stale = valid_v2_meta();
-        stale.abi_minor = 1;
-        let err = inspect_elf_bytes(&build_synthetic_elf(stale, b""), "v1.elf", 131_072, true)
-            .unwrap_err();
-        assert!(err.contains("stale ABI minor version"), "unexpected: {err}");
-        assert!(err.contains("v0.1"), "unexpected: {err}");
+        for (stale_minor, label, tag) in [(2u16, "v2.elf", "v0.2"), (1u16, "v1.elf", "v0.1")] {
+            let mut stale = valid_v2_meta();
+            stale.abi_minor = stale_minor;
+            let err =
+                inspect_elf_bytes(&build_synthetic_elf(stale, b""), label, 131_072, true)
+                    .unwrap_err();
+            assert!(err.contains("stale ABI minor version"), "unexpected: {err}");
+            assert!(err.contains(tag), "unexpected: {err}");
+        }
 
         let mut bad_major = valid_v2_meta();
         bad_major.abi_major = 1;
