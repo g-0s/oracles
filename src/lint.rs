@@ -3,7 +3,13 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const ZERO_UNSAFE_POLICY_CRATES: [&str; 3] = ["svc-iommu", "drv-host-gpu", "compat-linux"];
+pub const ZERO_UNSAFE_POLICY_CRATES: [&str; 5] = [
+    "svc-iommu",
+    "drv-host-gpu",
+    "drv-host-win10",
+    "compat-linux",
+    "compat-android",
+];
 
 pub fn is_zero_unsafe_policy_crate(name: &str) -> bool {
     ZERO_UNSAFE_POLICY_CRATES.contains(&name)
@@ -169,11 +175,17 @@ pub fn check_zero_unsafe_crate(name: &str, crate_dir: &Path) -> Result<CrateMetr
     }
 }
 
-fn scan_files(name: &str, files: &[PathBuf], strict_nasa: bool, forbid_fmt: bool) -> CrateMetrics {
+fn scan_files_detailed(
+    name: &str,
+    files: &[PathBuf],
+    strict_nasa: bool,
+    forbid_fmt: bool,
+) -> (CrateMetrics, Vec<(PathBuf, usize)>) {
     let mut m = CrateMetrics {
         name: name.to_string(),
         ..Default::default()
     };
+    let mut file_locs = Vec::with_capacity(files.len());
 
     for file in files {
         let Ok(src) = fs::read_to_string(file) else {
@@ -182,6 +194,7 @@ fn scan_files(name: &str, files: &[PathBuf], strict_nasa: bool, forbid_fmt: bool
         let lines: Vec<&str> = src.lines().collect();
         let mut in_block_comment = false;
         let mut in_test_mod = false;
+        let mut file_loc = 0usize;
 
         for (idx, raw) in lines.iter().enumerate() {
             let t = raw.trim();
@@ -205,6 +218,7 @@ fn scan_files(name: &str, files: &[PathBuf], strict_nasa: bool, forbid_fmt: bool
             }
             if !in_test_mod {
                 m.loc += 1;
+                file_loc += 1;
             }
 
             if !in_test_mod && is_unsafe_token(raw) {
@@ -246,9 +260,74 @@ fn scan_files(name: &str, files: &[PathBuf], strict_nasa: bool, forbid_fmt: bool
                 }
             }
         }
+        file_locs.push((file.clone(), file_loc));
     }
 
-    m
+    (m, file_locs)
+}
+
+fn scan_files(name: &str, files: &[PathBuf], strict_nasa: bool, forbid_fmt: bool) -> CrateMetrics {
+    scan_files_detailed(name, files, strict_nasa, forbid_fmt).0
+}
+
+fn check_file_locs(
+    scope: &str,
+    file_locs: &[(PathBuf, usize)],
+    max_file_loc: usize,
+    violations: &mut Vec<String>,
+) {
+    for (path, loc) in file_locs {
+        if *loc >= max_file_loc {
+            violations.push(format!(
+                "{scope}: {} non-test LOC {loc} >= max_file_loc {max_file_loc}",
+                path.display()
+            ));
+        }
+    }
+}
+
+fn is_iommu_leaf(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()) == Some("iommu.rs")
+}
+
+fn audit_arch_hal(
+    label: &str,
+    component_name: &str,
+    files: &[PathBuf],
+    max_unsafe: Option<usize>,
+    budgets: &Budgets,
+    report: &mut AuditReport,
+) {
+    let (m, file_locs) = scan_files_detailed(component_name, files, true, true);
+    let mut v1_loc = 0usize;
+    let mut iommu_loc = 0usize;
+    for (path, loc) in &file_locs {
+        if is_iommu_leaf(path) {
+            iommu_loc += *loc;
+        } else {
+            v1_loc += *loc;
+        }
+    }
+    if v1_loc > budgets.arch_hal_loc {
+        report
+            .violations
+            .push(format!("{label} LOC {} > {}", v1_loc, budgets.arch_hal_loc));
+    }
+    if iommu_loc > budgets.v2_arch_iommu_leaf_loc {
+        report.violations.push(format!(
+            "{label}/iommu.rs LOC {} > {}",
+            iommu_loc, budgets.v2_arch_iommu_leaf_loc
+        ));
+    }
+    check_file_locs(label, &file_locs, budgets.max_file_loc, &mut report.violations);
+    if let Some(ceiling) = max_unsafe {
+        if m.unsafe_blocks > ceiling {
+            report
+                .violations
+                .push(format!("{label} unsafe {} > {}", m.unsafe_blocks, ceiling));
+        }
+    }
+    push_metrics(report, m);
 }
 
 pub fn audit_workspace(workspace_root: &Path, budgets: &Budgets) -> AuditReport {
@@ -259,12 +338,18 @@ pub fn audit_workspace(workspace_root: &Path, budgets: &Budgets) -> AuditReport 
     if abi_src.exists() {
         let mut files = Vec::new();
         collect_rs_files(&abi_src, &mut files);
-        let m = scan_files("g-0s-abi", &files, true, true);
+        let (m, file_locs) = scan_files_detailed("g-0s-abi", &files, true, true);
         if m.loc > 600 {
             report
                 .violations
                 .push(format!("g-0s-abi LOC {} > 600", m.loc));
         }
+        check_file_locs(
+            "g-0s-abi",
+            &file_locs,
+            budgets.max_file_loc,
+            &mut report.violations,
+        );
         if m.unsafe_blocks > 0 {
             report
                 .violations
@@ -296,13 +381,20 @@ pub fn audit_workspace(workspace_root: &Path, budgets: &Budgets) -> AuditReport 
             }
         }
 
-        let core_m = scan_files("g-0s-kernel/core", &core_files, true, true);
+        let (core_m, core_file_locs) =
+            scan_files_detailed("g-0s-kernel/core", &core_files, true, true);
         if core_m.loc > budgets.kernel_core_loc {
             report.violations.push(format!(
                 "kernel_core LOC {} > {}",
                 core_m.loc, budgets.kernel_core_loc
             ));
         }
+        check_file_locs(
+            "kernel_core",
+            &core_file_locs,
+            budgets.max_file_loc,
+            &mut report.violations,
+        );
         if core_m.unsafe_blocks > budgets.kernel_core_max_unsafe {
             report.violations.push(format!(
                 "kernel_core unsafe {} > {}",
@@ -311,44 +403,30 @@ pub fn audit_workspace(workspace_root: &Path, budgets: &Budgets) -> AuditReport 
         }
         push_metrics(&mut report, core_m);
 
-        let arm_m = scan_files("g-0s-kernel/arch/aarch64", &aarch64_files, true, true);
-        if arm_m.loc > budgets.arch_hal_loc {
-            report.violations.push(format!(
-                "arch/aarch64 LOC {} > {}",
-                arm_m.loc, budgets.arch_hal_loc
-            ));
-        }
-        if arm_m.unsafe_blocks > budgets.arch_aarch64_max_unsafe {
-            report.violations.push(format!(
-                "arch/aarch64 unsafe {} > {}",
-                arm_m.unsafe_blocks, budgets.arch_aarch64_max_unsafe
-            ));
-        }
-        push_metrics(&mut report, arm_m);
-
-        let x86_m = scan_files("g-0s-kernel/arch/x86_64", &x86_files, true, true);
-        if x86_m.loc > budgets.arch_hal_loc {
-            report.violations.push(format!(
-                "arch/x86_64 LOC {} > {}",
-                x86_m.loc, budgets.arch_hal_loc
-            ));
-        }
-        if x86_m.unsafe_blocks > budgets.arch_x86_64_max_unsafe {
-            report.violations.push(format!(
-                "arch/x86_64 unsafe {} > {}",
-                x86_m.unsafe_blocks, budgets.arch_x86_64_max_unsafe
-            ));
-        }
-        push_metrics(&mut report, x86_m);
-
-        let rv_m = scan_files("g-0s-kernel/arch/riscv64", &riscv_files, true, true);
-        if rv_m.loc > budgets.arch_hal_loc {
-            report.violations.push(format!(
-                "arch/riscv64 LOC {} > {}",
-                rv_m.loc, budgets.arch_hal_loc
-            ));
-        }
-        push_metrics(&mut report, rv_m);
+        audit_arch_hal(
+            "arch/aarch64",
+            "g-0s-kernel/arch/aarch64",
+            &aarch64_files,
+            Some(budgets.arch_aarch64_max_unsafe),
+            budgets,
+            &mut report,
+        );
+        audit_arch_hal(
+            "arch/x86_64",
+            "g-0s-kernel/arch/x86_64",
+            &x86_files,
+            Some(budgets.arch_x86_64_max_unsafe),
+            budgets,
+            &mut report,
+        );
+        audit_arch_hal(
+            "arch/riscv64",
+            "g-0s-kernel/arch/riscv64",
+            &riscv_files,
+            None,
+            budgets,
+            &mut report,
+        );
     }
 
     // 3. base userspace components + zero-unsafe V2 policy crates
@@ -395,13 +473,18 @@ fn audit_userspace_crate(
     let is_zero_unsafe_policy = is_zero_unsafe_policy_crate(name);
     let is_driver = name.starts_with("drv-") && !is_zero_unsafe_policy;
     let is_pure_service = name.starts_with("svc-") || name == "ui-sbm" || name == "g-0s-init";
-    let m = scan_files(name, &files, true, true);
-    if m.loc > budgets.userspace_component_loc {
-        report.violations.push(format!(
-            "{name} LOC {} > {}",
-            m.loc, budgets.userspace_component_loc
-        ));
+    let (m, file_locs) = scan_files_detailed(name, &files, true, true);
+    let loc_ceiling = if is_zero_unsafe_policy {
+        budgets.v2_userspace_component_loc
+    } else {
+        budgets.userspace_component_loc
+    };
+    if m.loc > loc_ceiling {
+        report
+            .violations
+            .push(format!("{name} LOC {} > {}", m.loc, loc_ceiling));
     }
+    check_file_locs(name, &file_locs, budgets.max_file_loc, &mut report.violations);
     if is_driver && m.unsafe_blocks > budgets.userspace_driver_max_unsafe {
         report.violations.push(format!(
             "{name} unsafe {} > {}",
@@ -554,6 +637,157 @@ mod tests {
         assert!(
             errs.iter().any(|e| e.contains("allow(unsafe_code)")),
             "expected allow(unsafe_code) violation: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn zero_unsafe_policy_rejects_win10_and_android_violations() {
+        let dir = TempDirGuard::new("win10_android");
+        dir.write(
+            "base/crates/drv-host-win10/src/lib.rs",
+            "#![no_std]\n#![forbid(unsafe_code)]\npub fn bad() -> u32 {\n    // SAFETY: test\n    unsafe { 7 }\n}\n",
+        );
+        dir.write(
+            "base/crates/compat-android/src/lib.rs",
+            "#![no_std]\npub fn missing_forbid() -> u32 { 1 }\n",
+        );
+        let budgets = Budgets::parse(include_str!("../budgets.toml")).expect("parse budgets");
+        let report = audit_workspace(&dir.path, &budgets);
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.contains("drv-host-win10") && v.contains("ceiling 0")),
+            "drv-host-win10 must enforce 0 unsafe blocks: {:?}",
+            report.violations
+        );
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.contains("compat-android") && v.contains("forbid(unsafe_code)")),
+            "compat-android must require #![forbid(unsafe_code)]: {:?}",
+            report.violations
+        );
+    }
+
+    #[test]
+    fn v2_loc_ceilings_and_arch_iommu_leaves_are_enforced() {
+        fn synth_lines(n: usize, prefix: &str) -> String {
+            (0..n)
+                .map(|i| format!("pub const {prefix}_{i}: u32 = {i};"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        let dir = TempDirGuard::new("v2_loc");
+        // V2 policy crate at 1100 LOC across two <1000 LOC files passes v2_userspace_component (2000).
+        dir.write(
+            "base/crates/svc-iommu/src/lib.rs",
+            &format!("#![no_std]\n#![forbid(unsafe_code)]\npub mod part;\n{}\n", synth_lines(550, "A")),
+        );
+        dir.write(
+            "base/crates/svc-iommu/src/part.rs",
+            &synth_lines(550, "B"),
+        );
+        // arch/aarch64: 500 LOC + 14 unsafe in mod.rs, 500 LOC + 5 unsafe in iommu.rs -> passes!
+        let arm_unsafe = (0..14)
+            .map(|i| format!("pub fn u_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let iommu_unsafe = (0..5)
+            .map(|i| format!("pub fn i_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        dir.write(
+            "kernel/src/arch/aarch64/mod.rs",
+            &format!("{arm_unsafe}\n{}\n", synth_lines(450, "ARM")),
+        );
+        dir.write(
+            "kernel/src/arch/aarch64/iommu.rs",
+            &format!("{iommu_unsafe}\n{}\n", synth_lines(450, "IOMMU")),
+        );
+        // arch/x86_64: mod.rs (400 + 18 unsafe) + wdt.rs (150 + 4 unsafe) + iommu.rs (450 + 6 unsafe) -> 550 V1, 450 iommu, 28 unsafe -> passes!
+        let x86_mod_unsafe = (0..18)
+            .map(|i| format!("pub fn xm_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let x86_wdt_unsafe = (0..4)
+            .map(|i| format!("pub fn xw_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let x86_iommu_unsafe = (0..6)
+            .map(|i| format!("pub fn xi_{i}() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box({i}); }}\n}}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        dir.write(
+            "kernel/src/arch/x86_64/mod.rs",
+            &format!("{x86_mod_unsafe}\n{}\n", synth_lines(360, "XMOD")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/wdt.rs",
+            &format!("{x86_wdt_unsafe}\n{}\n", synth_lines(130, "XWDT")),
+        );
+        dir.write(
+            "kernel/src/arch/x86_64/iommu.rs",
+            &format!("{x86_iommu_unsafe}\n{}\n", synth_lines(450, "XIOM")),
+        );
+
+        let budgets = Budgets::parse(include_str!("../budgets.toml")).expect("parse budgets");
+        let pass_report = audit_workspace(&dir.path, &budgets);
+        assert!(
+            pass_report.violations.is_empty(),
+            "expected valid V2 LOC + arch iommu leaf to pass: {:?}",
+            pass_report.violations
+        );
+
+        // Exceeding v2_arch_iommu_leaf (600) or arch_aarch64_max_unsafe (20) must fail.
+        dir.write(
+            "kernel/src/arch/aarch64/iommu.rs",
+            &format!("{iommu_unsafe}\npub fn extra() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box(99); }}\n}}\npub fn extra2() {{ // SAFETY: test\n    unsafe {{ core::hint::black_box(100); }}\n}}\n{}\n", synth_lines(610, "BIG_IOMMU")),
+        );
+        // Exceeding v2_userspace_component (2000) across modular files (< 1000 each) must fail.
+        dir.write(
+            "base/crates/svc-iommu/src/part2.rs",
+            &synth_lines(950, "C"),
+        );
+        // Also test max_file_loc (>= 1000 non-test LOC) in a single file while keeping #[cfg(test)] exempted.
+        dir.write(
+            "base/crates/compat-android/src/lib.rs",
+            &format!("#![no_std]\n#![forbid(unsafe_code)]\n{}\n#[cfg(test)]\nmod tests {{}}\n", synth_lines(998, "AND")),
+        );
+        let fail_report = audit_workspace(&dir.path, &budgets);
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/aarch64/iommu.rs LOC")),
+            "expected iommu.rs LOC violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("arch/aarch64 unsafe 21 > 20")),
+            "expected combined arch/aarch64 unsafe violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("svc-iommu LOC")),
+            "expected v2_userspace_component LOC violation: {:?}",
+            fail_report.violations
+        );
+        assert!(
+            fail_report
+                .violations
+                .iter()
+                .any(|v| v.contains("compat-android") && v.contains("max_file_loc")),
+            "expected max_file_loc violation: {:?}",
+            fail_report.violations
         );
     }
 }

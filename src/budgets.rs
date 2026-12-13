@@ -6,6 +6,9 @@ pub struct Budgets {
     pub kernel_core_loc: usize,
     pub arch_hal_loc: usize,
     pub userspace_component_loc: usize,
+    pub v2_arch_iommu_leaf_loc: usize,
+    pub v2_userspace_component_loc: usize,
+    pub max_file_loc: usize,
 
     pub kernel_core_max_unsafe: usize,
     pub arch_aarch64_max_unsafe: usize,
@@ -21,6 +24,7 @@ pub struct Budgets {
     pub drv_host_gpu_elf_max: usize,
     pub drv_host_win10_elf_max: usize,
     pub compat_linux_elf_max: usize,
+    pub compat_android_elf_max: usize,
 
     pub aarch64_hvf_boot_to_ui_us_max: u64,
     pub x86_kvm_boot_to_ui_us_max: u64,
@@ -45,6 +49,9 @@ impl Budgets {
             kernel_core_loc: 0,
             arch_hal_loc: 0,
             userspace_component_loc: 0,
+            v2_arch_iommu_leaf_loc: 600,
+            v2_userspace_component_loc: 2000,
+            max_file_loc: 1000,
             kernel_core_max_unsafe: 0,
             arch_aarch64_max_unsafe: 0,
             arch_x86_64_max_unsafe: 0,
@@ -58,6 +65,7 @@ impl Budgets {
             drv_host_gpu_elf_max: 262_144,
             drv_host_win10_elf_max: 262_144,
             compat_linux_elf_max: 524_288,
+            compat_android_elf_max: 524_288,
             aarch64_hvf_boot_to_ui_us_max: 0,
             x86_kvm_boot_to_ui_us_max: 0,
             ipc_roundtrip_cycles_max: 0,
@@ -89,6 +97,11 @@ impl Budgets {
                 ("loc_ceilings", "kernel_core") => b.kernel_core_loc = val as usize,
                 ("loc_ceilings", "arch_hal") => b.arch_hal_loc = val as usize,
                 ("loc_ceilings", "userspace_component") => b.userspace_component_loc = val as usize,
+                ("loc_ceilings", "v2_arch_iommu_leaf") => b.v2_arch_iommu_leaf_loc = val as usize,
+                ("loc_ceilings", "v2_userspace_component") => {
+                    b.v2_userspace_component_loc = val as usize
+                }
+                ("loc_ceilings", "max_file_loc") => b.max_file_loc = val as usize,
                 ("unsafe_ratchet", "kernel_core_max_blocks") => {
                     b.kernel_core_max_unsafe = val as usize
                 }
@@ -115,6 +128,9 @@ impl Budgets {
                 }
                 ("binary_size_bytes", "compat_linux_elf_max") => {
                     b.compat_linux_elf_max = val as usize
+                }
+                ("binary_size_bytes", "compat_android_elf_max") => {
+                    b.compat_android_elf_max = val as usize
                 }
                 ("performance_targets", "aarch64_hvf_boot_to_ui_us_max") => {
                     b.aarch64_hvf_boot_to_ui_us_max = val
@@ -143,11 +159,15 @@ impl Budgets {
             }
         }
         if b.kernel_core_loc == 0
+            || b.v2_arch_iommu_leaf_loc == 0
+            || b.v2_userspace_component_loc == 0
+            || b.max_file_loc == 0
             || b.total_v1_img_max == 0
             || b.svc_iommu_elf_max == 0
             || b.drv_host_gpu_elf_max == 0
             || b.drv_host_win10_elf_max == 0
             || b.compat_linux_elf_max == 0
+            || b.compat_android_elf_max == 0
             || b.iommu_map_us_max == 0
             || b.restricted_enter_us_max == 0
             || b.wait_many_us_max == 0
@@ -164,6 +184,7 @@ impl Budgets {
             "drv-host-gpu" => Some(self.drv_host_gpu_elf_max),
             "drv-host-win10" => Some(self.drv_host_win10_elf_max),
             "compat-linux" => Some(self.compat_linux_elf_max),
+            "compat-android" => Some(self.compat_android_elf_max),
             _ => None,
         }
     }
@@ -182,21 +203,32 @@ mod tests {
         assert_eq!(b.kernel_core_loc, 3000);
         assert_eq!(b.arch_hal_loc, 600);
         assert_eq!(b.userspace_component_loc, 1000);
+        assert_eq!(b.kernel_core_max_unsafe, 25);
+        assert_eq!(b.arch_aarch64_max_unsafe, 20);
+        assert_eq!(b.arch_x86_64_max_unsafe, 28);
+        assert_eq!(b.userspace_driver_max_unsafe, 12);
         assert_eq!(b.kernel_elf_max, 98_304);
         assert_eq!(b.init_elf_max, 49_152);
         assert_eq!(b.driver_elf_max, 49_152);
         assert_eq!(b.ui_elf_max, 524_288);
         assert_eq!(b.total_v1_img_max, 2_621_440);
 
+        // V2 LOC ceilings
+        assert_eq!(b.v2_arch_iommu_leaf_loc, 600);
+        assert_eq!(b.v2_userspace_component_loc, 2000);
+        assert_eq!(b.max_file_loc, 1000);
+
         // V2 component ELF ceilings
         assert_eq!(b.svc_iommu_elf_max, 131_072);
         assert_eq!(b.drv_host_gpu_elf_max, 262_144);
         assert_eq!(b.drv_host_win10_elf_max, 262_144);
         assert_eq!(b.compat_linux_elf_max, 524_288);
+        assert_eq!(b.compat_android_elf_max, 524_288);
         assert_eq!(b.v2_elf_max("svc-iommu"), Some(131_072));
         assert_eq!(b.v2_elf_max("drv-host-gpu"), Some(262_144));
         assert_eq!(b.v2_elf_max("drv-host-win10"), Some(262_144));
         assert_eq!(b.v2_elf_max("compat-linux"), Some(524_288));
+        assert_eq!(b.v2_elf_max("compat-android"), Some(524_288));
         assert_eq!(b.v2_elf_max("unknown"), None);
 
         // V2 latency ceilings
@@ -213,5 +245,14 @@ mod tests {
 
         let zero_v2 = "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\nsvc_iommu_elf_max = 0\n";
         assert!(Budgets::parse(zero_v2).is_err());
+
+        for zero_case in [
+            "[loc_ceilings]\nkernel_core = 3000\nv2_arch_iommu_leaf = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
+            "[loc_ceilings]\nkernel_core = 3000\nv2_userspace_component = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
+            "[loc_ceilings]\nkernel_core = 3000\nmax_file_loc = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
+            "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\ncompat_android_elf_max = 0\n",
+        ] {
+            assert!(Budgets::parse(zero_case).is_err());
+        }
     }
 }

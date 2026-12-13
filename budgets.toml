@@ -2,6 +2,9 @@
 kernel_core = 3000
 arch_hal = 600
 userspace_component = 1000
+v2_arch_iommu_leaf = 600         # Ceiling for arch/*/iommu.rs V2 hardware leaves
+v2_userspace_component = 2000    # Ceiling for V2 zero-unsafe policy/host/compat crates
+max_file_loc = 1000              # Modularity ratchet: every non-test .rs file < 1000 LOC
 
 [unsafe_ratchet]
 # Agents may LOWER these numbers; NEVER raise them autonomously.
@@ -20,6 +23,7 @@ svc_iommu_elf_max = 131072       # 128 KiB (V2 IOMMU policy & ACPI table service
 drv_host_gpu_elf_max = 262144    # 256 KiB (V2 host GPU coordinator)
 drv_host_win10_elf_max = 262144  # 256 KiB (V2 Win10 driver compartment host)
 compat_linux_elf_max = 524288    # 512 KiB (V2 Starnix-model Linux compat supervisor)
+compat_android_elf_max = 524288  # 512 KiB (V2 Android HAL/Binder compat supervisor)
 
 [performance_targets]
 aarch64_hvf_boot_to_ui_us_max = 50000 # <50 ms
