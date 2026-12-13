@@ -3,10 +3,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const ZERO_UNSAFE_POLICY_CRATES: [&str; 5] = [
+pub const ZERO_UNSAFE_POLICY_CRATES: [&str; 6] = [
     "svc-iommu",
     "drv-host-gpu",
     "drv-host-win10",
+    "drv-host-driverkit",
     "compat-linux",
     "compat-android",
 ];
@@ -555,8 +556,20 @@ mod tests {
 
     #[test]
     fn zero_unsafe_policy_crates_pass_with_forbid_and_no_unsafe() {
+        assert_eq!(
+            ZERO_UNSAFE_POLICY_CRATES,
+            [
+                "svc-iommu",
+                "drv-host-gpu",
+                "drv-host-win10",
+                "drv-host-driverkit",
+                "compat-linux",
+                "compat-android",
+            ]
+        );
         let dir = TempDirGuard::new("pass");
         for name in ZERO_UNSAFE_POLICY_CRATES {
+            assert!(is_zero_unsafe_policy_crate(name));
             dir.write(
                 &format!("base/crates/{name}/src/lib.rs"),
                 "#![no_std]\n#![forbid(unsafe_code)]\npub fn ok() -> u32 { 42 }\n",
@@ -641,11 +654,15 @@ mod tests {
     }
 
     #[test]
-    fn zero_unsafe_policy_rejects_win10_and_android_violations() {
-        let dir = TempDirGuard::new("win10_android");
+    fn zero_unsafe_policy_rejects_win10_driverkit_and_android_violations() {
+        let dir = TempDirGuard::new("win10_driverkit_android");
         dir.write(
             "base/crates/drv-host-win10/src/lib.rs",
             "#![no_std]\n#![forbid(unsafe_code)]\npub fn bad() -> u32 {\n    // SAFETY: test\n    unsafe { 7 }\n}\n",
+        );
+        dir.write(
+            "base/crates/drv-host-driverkit/src/lib.rs",
+            "#![no_std]\n#[allow(unsafe_code)]\npub fn bad_dext() -> u32 {\n    // SAFETY: test\n    unsafe { 9 }\n}\n",
         );
         dir.write(
             "base/crates/compat-android/src/lib.rs",
@@ -659,6 +676,30 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("drv-host-win10") && v.contains("ceiling 0")),
             "drv-host-win10 must enforce 0 unsafe blocks: {:?}",
+            report.violations
+        );
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.contains("drv-host-driverkit") && v.contains("forbid(unsafe_code)")),
+            "drv-host-driverkit must require #![forbid(unsafe_code)]: {:?}",
+            report.violations
+        );
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.contains("drv-host-driverkit") && v.contains("allow(unsafe_code)")),
+            "drv-host-driverkit must reject allow(unsafe_code): {:?}",
+            report.violations
+        );
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.contains("drv-host-driverkit") && v.contains("ceiling 0")),
+            "drv-host-driverkit must enforce 0 unsafe blocks despite drv- prefix: {:?}",
             report.violations
         );
         assert!(

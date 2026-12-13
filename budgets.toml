@@ -22,6 +22,7 @@ total_v1_img_max = 2621440       # 2.5 MiB total (vs 160 MiB Linux sbm-core!)
 svc_iommu_elf_max = 131072       # 128 KiB (V2 IOMMU policy & ACPI table service)
 drv_host_gpu_elf_max = 262144    # 256 KiB (V2 host GPU coordinator)
 drv_host_win10_elf_max = 262144  # 256 KiB (V2 Win10 driver compartment host)
+drv_host_driverkit_elf_max = 262144 # 256 KiB (V2 DriverKit compartment host)
 compat_linux_elf_max = 524288    # 512 KiB (V2 Starnix-model Linux compat supervisor)
 compat_android_elf_max = 524288  # 512 KiB (V2 Android HAL/Binder compat supervisor)
 

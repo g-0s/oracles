@@ -23,6 +23,7 @@ pub struct Budgets {
     pub svc_iommu_elf_max: usize,
     pub drv_host_gpu_elf_max: usize,
     pub drv_host_win10_elf_max: usize,
+    pub drv_host_driverkit_elf_max: usize,
     pub compat_linux_elf_max: usize,
     pub compat_android_elf_max: usize,
 
@@ -64,6 +65,7 @@ impl Budgets {
             svc_iommu_elf_max: 131_072,
             drv_host_gpu_elf_max: 262_144,
             drv_host_win10_elf_max: 262_144,
+            drv_host_driverkit_elf_max: 262_144,
             compat_linux_elf_max: 524_288,
             compat_android_elf_max: 524_288,
             aarch64_hvf_boot_to_ui_us_max: 0,
@@ -126,6 +128,9 @@ impl Budgets {
                 ("binary_size_bytes", "drv_host_win10_elf_max") => {
                     b.drv_host_win10_elf_max = val as usize
                 }
+                ("binary_size_bytes", "drv_host_driverkit_elf_max") => {
+                    b.drv_host_driverkit_elf_max = val as usize
+                }
                 ("binary_size_bytes", "compat_linux_elf_max") => {
                     b.compat_linux_elf_max = val as usize
                 }
@@ -166,6 +171,7 @@ impl Budgets {
             || b.svc_iommu_elf_max == 0
             || b.drv_host_gpu_elf_max == 0
             || b.drv_host_win10_elf_max == 0
+            || b.drv_host_driverkit_elf_max == 0
             || b.compat_linux_elf_max == 0
             || b.compat_android_elf_max == 0
             || b.iommu_map_us_max == 0
@@ -183,6 +189,7 @@ impl Budgets {
             "svc-iommu" => Some(self.svc_iommu_elf_max),
             "drv-host-gpu" => Some(self.drv_host_gpu_elf_max),
             "drv-host-win10" => Some(self.drv_host_win10_elf_max),
+            "drv-host-driverkit" => Some(self.drv_host_driverkit_elf_max),
             "compat-linux" => Some(self.compat_linux_elf_max),
             "compat-android" => Some(self.compat_android_elf_max),
             _ => None,
@@ -222,11 +229,13 @@ mod tests {
         assert_eq!(b.svc_iommu_elf_max, 131_072);
         assert_eq!(b.drv_host_gpu_elf_max, 262_144);
         assert_eq!(b.drv_host_win10_elf_max, 262_144);
+        assert_eq!(b.drv_host_driverkit_elf_max, 262_144);
         assert_eq!(b.compat_linux_elf_max, 524_288);
         assert_eq!(b.compat_android_elf_max, 524_288);
         assert_eq!(b.v2_elf_max("svc-iommu"), Some(131_072));
         assert_eq!(b.v2_elf_max("drv-host-gpu"), Some(262_144));
         assert_eq!(b.v2_elf_max("drv-host-win10"), Some(262_144));
+        assert_eq!(b.v2_elf_max("drv-host-driverkit"), Some(262_144));
         assert_eq!(b.v2_elf_max("compat-linux"), Some(524_288));
         assert_eq!(b.v2_elf_max("compat-android"), Some(524_288));
         assert_eq!(b.v2_elf_max("unknown"), None);
@@ -250,6 +259,7 @@ mod tests {
             "[loc_ceilings]\nkernel_core = 3000\nv2_arch_iommu_leaf = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
             "[loc_ceilings]\nkernel_core = 3000\nv2_userspace_component = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
             "[loc_ceilings]\nkernel_core = 3000\nmax_file_loc = 0\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\n",
+            "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\ndrv_host_driverkit_elf_max = 0\n",
             "[loc_ceilings]\nkernel_core = 3000\n[binary_size_bytes]\ntotal_v1_img_max = 2621440\ncompat_android_elf_max = 0\n",
         ] {
             assert!(Budgets::parse(zero_case).is_err());
